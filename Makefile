@@ -17,8 +17,7 @@ lint:
 
 # Generate a unit test coverage report using `pytest-cov`
 coverage:
-#	$(CMD) pytest --cov=$(PYMODULE) $(TESTS) --cov-report html
-	uv run coverage run -m pytest $(PYMODULE) $(TESTS)
+ 	uv run pytest --cov=$(PYMODULE) $(TESTS) --cov-report html
 
 # Perform static type checking using `mypy`
 mypy:

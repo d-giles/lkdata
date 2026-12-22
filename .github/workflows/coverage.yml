@@ -1,16 +1,14 @@
 # .github/workflows/coverage.yml
-name: Post coverage comment
+name: coverage
 
-on:  # zizmor: ignore[dangerous-triggers] We're using workflow_run to post a coverage comment on external PRs. This is safe because we don't checkout the external code or interact with the external code in any way but extracting an artifact containing the comment to post, and post it.
-  workflow_run:
-    workflows: ["CI"]
-    types:
-      - completed
+on:
+  pull_request:
+  push:
+    branches:
+      - "main"
 
 concurrency:
-  # Group by the PR's branch, so that runs for different PRs don't cancel
-  # each other. `github.ref` is always the default branch on `workflow_run`.
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
@@ -19,16 +17,40 @@ jobs:
   test:
     name: Run tests & display coverage
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     permissions:
-      pull-requests: write # Post the comment, and edit it on later runs
-      actions: read # Download the comment artifact from the triggering CI run
-      contents: read
+      # Forked pull_request runs are downgraded to read-only by GitHub, so
+      # these do not grant write access to untrusted code.
+      pull-requests: write # Publish/update the coverage comment on trusted PRs
+      contents: write # Push the coverage data to the data branch
     steps:
-      # DO NOT run actions/checkout here, for security reasons
-      # For details, refer to https://securitylab.github.com/research/github-actions-preventing-pwn-requests/
-      - name: Post comment
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install everything, run the tests, produce the .coverage file
+        run: |
+          uv sync
+          uv run pytest --cov=src tests --cov-report html
+
+      - name: Coverage comment
+        id: coverage_comment
         uses: py-cov-action/python-coverage-comment-action@5d8df5979747514c914e1c5a12335a7cf9a2745f # v4.1
         with:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_PR_RUN_ID: ${{ github.event.workflow_run.id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # If the coverage percentage is above or equal to this value, the badge will be green.
+          MINIMUM_GREEN: 90
+
+      - name: Store Pull Request comment to be posted
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.coverage_comment.outputs.COMMENT_FILE_WRITTEN == 'true'
+        with:
+          # If you use a different name, update COMMENT_ARTIFACT_NAME accordingly
+          name: python-coverage-comment-action
+          # If you use a different name, update COMMENT_FILENAME accordingly
+          path: python-coverage-comment-action.txt
+  
+      - name: Fail if coverage is below threshold
+        run: |
+          uv run coverage report --fail-under=80  # Set your desired coverage threshold here
